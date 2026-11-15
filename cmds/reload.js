@@ -71,6 +71,12 @@ class WidgetSetup {
     }
 
     let user_cookies = await NET_login(cookie);
+    if (!user_cookies) {
+      return await interaction.editReply({
+        content: "Updating failed, unable to get user cookie",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
 
     const workerHolder = [];
 

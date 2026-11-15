@@ -110,6 +110,8 @@ export async function NET_login(clal_cookie) {
   });
 
   while (currentFetch.headers.get("location") !== END_PAGE) {
+    if (!currentFetch.headers.get("location")) return null;
+
     currentFetch = await fetch(currentFetch.headers.get("location"), {
       method: "GET",
       headers: {

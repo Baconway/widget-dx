@@ -55,6 +55,12 @@ class WidgetSetup {
     const cookie = interaction.options.get("token");
 
     let user_cookies = await NET_login(cookie.value);
+    if (!user_cookies) {
+      return await interaction.editReply({
+        content: "Updating failed, unable to get user cookie",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
 
     const workerHolder = [];
 
