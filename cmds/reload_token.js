@@ -3,22 +3,17 @@ import {
   SlashCommandStringOption,
   MessageFlags,
 } from "discord.js";
-import { JSDOM } from "jsdom";
-import { Worker } from "node:worker_threads";
 
-import { DEFAULT_HEADERS, sid_login, NET_login } from "../internals/net.js";
+import { createLoginAgent, NET_login } from "../internals/net.js";
 import { updateWidget } from "../internals/misc.js";
+import { parse_user_main } from "../internals/user.js";
+import { extractCircleData } from "../internals/circle.js";
+import { parse_user_stats } from "../internals/stats.js";
 
 const token_option = new SlashCommandStringOption();
 token_option.setRequired(true);
 token_option.setName("token");
 token_option.setDescription("your account token");
-
-const workerPaths = [
-  "./internals/user.js",
-  "./internals/circle.js",
-  "./internals/stats.js",
-];
 
 class WidgetSetup {
   constructor(name = "placeholder", description = "placeholder") {
@@ -34,16 +29,10 @@ class WidgetSetup {
     this.build.addStringOption(token_option);
   }
 
-  createPromiseWorker(path, user_cookies, interaction) {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(path);
-      worker.postMessage(user_cookies);
-
-      worker.on("message", async (data) => {
-        await interaction.editReply(`finished ${path}`);
-        resolve(data);
-      });
-    });
+  async runScraper(label, scraper, user_cookies, agent, interaction) {
+    const data = await scraper(user_cookies, agent);
+    await interaction.editReply(`finished ${label}`);
+    return data;
   }
 
   async execute(interaction) {
@@ -54,52 +43,49 @@ class WidgetSetup {
 
     const cookie = interaction.options.get("token");
 
-    let user_cookies = await NET_login(cookie.value);
-    if (!user_cookies) {
-      return await interaction.editReply({
-        content: "Updating failed, unable to get user cookie",
+    const agent = createLoginAgent();
+    try {
+      let user_cookies = await NET_login(cookie.value, agent);
+      if (!user_cookies) {
+        return await interaction.editReply({
+          content: "Updating failed, unable to get user cookie",
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      await interaction.editReply({
+        content: "Getting Player Data",
         flags: MessageFlags.Ephemeral,
       });
-    }
 
-    const workerHolder = [];
+      const [user, circle, stats] = await Promise.all([
+        this.runScraper("./internals/user.js", parse_user_main, user_cookies, agent, interaction),
+        this.runScraper("./internals/circle.js", extractCircleData, user_cookies, agent, interaction),
+        this.runScraper("./internals/stats.js", parse_user_stats, user_cookies, agent, interaction),
+      ]);
 
-    for (let index = 0; index < workerPaths.length; index++) {
-      const element = workerPaths[index];
-      const PormiseWorker = this.createPromiseWorker(
-        element,
-        user_cookies,
-        interaction,
+      await interaction.editReply({
+        content: "Updating Widget",
+        flags: MessageFlags.Ephemeral,
+      });
+      await updateWidget(
+        {
+          ...user,
+          ...circle,
+          ...stats,
+        },
+        interaction.user.id,
       );
-      workerHolder.push(PormiseWorker);
+
+      user_cookies = null;
+
+      await interaction.editReply({
+        content: "Update Complete!",
+        flags: MessageFlags.Ephemeral,
+      });
+    } finally {
+      await agent.close();
     }
-
-    await interaction.editReply({
-      content: "Getting Player Data",
-      flags: MessageFlags.Ephemeral,
-    });
-
-    const [user, circle, stats] = await Promise.all(workerHolder);
-
-    await interaction.editReply({
-      content: "Updating Widget",
-      flags: MessageFlags.Ephemeral,
-    });
-    updateWidget(
-      {
-        ...user,
-        ...circle,
-        ...stats,
-      },
-      interaction.user.id,
-    );
-
-    user_cookies = null;
-
-    await interaction.editReply({
-      content: "Update Complete!",
-      flags: MessageFlags.Ephemeral,
-    });
   }
 }
 

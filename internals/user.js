@@ -1,7 +1,6 @@
-import { parentPort } from "node:worker_threads";
 import { JSDOM } from "jsdom";
-import { DEFAULT_HEADERS } from "./net.js";
-import { processToProxy } from "./misc.js";
+import { DEFAULT_HEADERS, sessionFetch } from "./net.js";
+import { processToProxy, getCustomUserIcon } from "./misc.js";
 
 const MAIN_USER_PAGE = "https://maimaidx-eng.com/maimai-mobile/home/";
 
@@ -71,99 +70,114 @@ const course_Dict = {
   course_rank_23: "裏皆伝",
 };
 
-async function parse_user_main(cookies) {
-  const userFetch = await fetch(MAIN_USER_PAGE, {
-    method: "GET",
-    headers: {
-      ...DEFAULT_HEADERS,
-      Cookie: `${cookies}`,
-      credentials: "include",
-    },
-  });
-
-  const dom = new JSDOM(await userFetch.text());
-  const user_profile = dom.window.document.querySelector(".see_through_block");
-
-  const holder = {
-    name: "",
-    rating: 0,
-    rating_icon: "",
-    stars: 0,
-    icon: "",
-    class: "",
-    class_icon: "",
-    course: "",
-    course_icon: "",
-    title: "",
-    title_color: "",
-  };
-
-  holder.title = user_profile
-    .querySelector(".basic_block.p_10.f_0")
-    .querySelector(".p_l_10.f_l")
-    .querySelector(".trophy_block")
-    .querySelector(".trophy_inner_block.f_13 span").textContent;
-
-  const title_id = user_profile
-    .querySelector(".basic_block.p_10.f_0")
-    .querySelector(".p_l_10.f_l")
-    .querySelector(".trophy_block")
-    .className.match(title_Regex);
-
-  if (title_id) {
-    holder.title_color = title_Dict[title_id[0]];
-  }
-
-  holder.name = user_profile.querySelector(".name_block").innerHTML;
-  holder.rating = parseInt(
-    user_profile.querySelector(".rating_block").innerHTML,
-    10,
-  );
-
-  holder.rating_icon = processToProxy(
-    user_profile.querySelector("img[src*='rating_base_']")?.getAttribute("src"),
-  );
-
-  holder.stars = parseInt(
-    user_profile
-      .querySelector(".p_l_10.f_l.f_14")
-      .textContent.replace(/\D/g, ""),
-    10,
-  );
-
-  holder.icon = processToProxy(
-    user_profile.querySelector(".basic_block img.w_112").getAttribute("src"),
-  );
-
-  const class_src = user_profile
-    .querySelector("img[src*='/class/']")
-    ?.getAttribute("src");
-  const class_id = class_src.match(class_Regex);
-
-  if (class_id) {
-    holder.class = class_Dict[class_id[0]];
-    holder.class_icon = processToProxy(class_src);
-  }
-  const course_src = user_profile
-    .querySelector("img[src*='/course/']")
-    ?.getAttribute("src");
-  const course_id = course_src.match(course_Regex);
-
-  if (course_id) {
-    holder.course = course_Dict[course_id[0]];
-    holder.course_icon = processToProxy(course_src);
-  }
-
-  parentPort.postMessage(holder);
-}
-
-parentPort.on("message", async (cookies) => {
+export async function parse_user_main(cookies, agent) {
   try {
-    await parse_user_main(cookies);
-    process.exit(0);
+    const userFetch = await sessionFetch(
+      MAIN_USER_PAGE,
+      {
+        method: "GET",
+        headers: {
+          ...DEFAULT_HEADERS,
+          Cookie: `${cookies}`,
+        },
+      },
+      agent,
+    );
+
+    const dom = new JSDOM(await userFetch.text());
+    try {
+      const user_profile = dom.window.document.querySelector(".see_through_block");
+
+      const holder = {
+        name: "",
+        rating: 0,
+        rating_icon: "",
+        stars: 0,
+        icon: "",
+        class: "",
+        class_icon: "",
+        course: "",
+        course_icon: "",
+        title: "",
+        title_color: "",
+      };
+
+      holder.title = user_profile
+        .querySelector(".basic_block.p_10.f_0")
+        .querySelector(".p_l_10.f_l")
+        .querySelector(".trophy_block")
+        .querySelector(".trophy_inner_block.f_13 span").textContent;
+
+      const title_id = user_profile
+        .querySelector(".basic_block.p_10.f_0")
+        .querySelector(".p_l_10.f_l")
+        .querySelector(".trophy_block")
+        .className.match(title_Regex);
+
+      if (title_id) {
+        holder.title_color = title_Dict[title_id[0]];
+      }
+
+      holder.name = user_profile.querySelector(".name_block").innerHTML;
+      holder.rating = parseInt(
+        user_profile.querySelector(".rating_block").innerHTML,
+        10,
+      );
+
+      holder.rating_icon = processToProxy(
+        user_profile.querySelector("img[src*='rating_base_']")?.getAttribute("src"),
+      );
+
+      holder.stars = parseInt(
+        user_profile
+          .querySelector(".p_l_10.f_l.f_14")
+          .textContent.replace(/\D/g, ""),
+        10,
+      );
+      const icon_src = user_profile
+        .querySelector(".basic_block img.w_112")
+        ?.getAttribute("src");
+      if (
+        icon_src &&
+        icon_src !== "https://maimaidx-eng.com/maimai-mobile/img/Icon/" &&
+        /\/[^/?]+\.png(\?.*)?$/.test(icon_src)
+      ) {
+        holder.icon = processToProxy(icon_src);
+      } else if (icon_src) {
+        try {
+          const fullIconUrl = new URL(icon_src, MAIN_USER_PAGE).href;
+          holder.icon = await getCustomUserIcon(fullIconUrl, cookies, agent);
+        } catch (iconError) {
+          console.log("failed to save custom user icon, falling back: ", iconError);
+          holder.icon = processToProxy(icon_src);
+        }
+      }
+
+      const class_src = user_profile
+        .querySelector("img[src*='/class/']")
+        ?.getAttribute("src");
+      const class_id = class_src.match(class_Regex);
+
+      if (class_id) {
+        holder.class = class_Dict[class_id[0]];
+        holder.class_icon = processToProxy(class_src);
+      }
+      const course_src = user_profile
+        .querySelector("img[src*='/course/']")
+        ?.getAttribute("src");
+      const course_id = course_src.match(course_Regex);
+
+      if (course_id) {
+        holder.course = course_Dict[course_id[0]];
+        holder.course_icon = processToProxy(course_src);
+      }
+
+      return holder;
+    } finally {
+      dom.window.close();
+    }
   } catch (error) {
     console.log("something went wrong while fetching, error: ", error);
-    parentPort.postMessage({});
-    process.exit(1);
+    return {};
   }
-});
+}
